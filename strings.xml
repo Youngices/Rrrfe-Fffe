@@ -1,4 +1,0 @@
-<resources>
-    <string name="app_name">Nimbus</string>
-    <string name="service_description">Выполняет нажатия по экрану по плавающей кнопке или назначенной клавише.</string>
-</resources>

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nimbus_service_description">Nimbus: повторяющиеся тапы, пока удерживается выбранная клавиша или нажата плавающая кнопка.</string>
+</resources>

@@ -1,33 +1,1170 @@
-name: Build Debug APK
+# Кликер: весь проект зашит в этот файл. Вставьте его в .github/workflows/ и сделайте commit.
+# На выходе: Releases -> Clicker.apk (обычный .apk, не zip).
+name: build
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ "**" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Generate project files
+        run: |
+          set -e
+          rm -rf app build.gradle build.gradle.kts settings.gradle settings.gradle.kts gradle.properties
+          mkdir -p app/src/main/java/com/example/clicker app/src/main/res/values app/src/main/res/xml app/src/main/res/drawable
+          cat > settings.gradle.kts <<'CLICKER_EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "Clicker"
+          include(":app")
+          CLICKER_EOF
+          cat > build.gradle.kts <<'CLICKER_EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+          }
+          CLICKER_EOF
+          cat > gradle.properties <<'CLICKER_EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          CLICKER_EOF
+          cat > app/build.gradle.kts <<'CLICKER_EOF'
+          plugins {
+              id("com.android.application")
+          }
+
+          android {
+              namespace = "com.example.clicker"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.example.clicker"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          CLICKER_EOF
+          cat > app/src/main/AndroidManifest.xml <<'CLICKER_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <application
+                  android:allowBackup="false"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="@string/app_name"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".PinActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <activity
+                      android:name=".MapperActivity"
+                      android:exported="false" />
+
+                  <service
+                      android:name=".ClickerService"
+                      android:exported="true"
+                      android:label="@string/app_name"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/nimbus_service_config" />
+                  </service>
+
+              </application>
+          </manifest>
+          CLICKER_EOF
+          cat > app/src/main/res/values/strings.xml <<'CLICKER_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Кликер</string>
+              <string name="nimbus_service_description">Автокликер: выполняет нажатия по экрану в точках, которые вы отметили на панели кликера. Ничего не делает, пока вы сами не нажали «Старт».</string>
+          </resources>
+          CLICKER_EOF
+          cat > app/src/main/res/xml/nimbus_service_config.xml <<'CLICKER_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagRequestFilterKeyEvents"
+              android:canPerformGestures="true"
+              android:canRequestFilterKeyEvents="true"
+              android:description="@string/nimbus_service_description"
+              android:notificationTimeout="100" />
+          CLICKER_EOF
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'CLICKER_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#4F8CFF"
+                  android:pathData="M0,0h108v108h-108z" />
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M54,54m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+              <path
+                  android:fillColor="#00000000"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeWidth="4"
+                  android:pathData="M54,54m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+          </vector>
+          CLICKER_EOF
+          cat > app/src/main/java/com/example/clicker/Prefs.java <<'CLICKER_EOF'
+          package com.example.clicker;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+
+          import java.util.ArrayList;
+          import java.util.List;
+
+          final class Prefs {
+
+              private final SharedPreferences sp;
+
+              Prefs(Context context) {
+                  sp = context.getApplicationContext().getSharedPreferences("clicker", Context.MODE_PRIVATE);
+              }
+
+              String getPin() {
+                  return sp.getString("pin", "0000");
+              }
+
+              void setPin(String pin) {
+                  sp.edit().putString("pin", pin).apply();
+              }
+
+              int getInterval() {
+                  return sp.getInt("interval", 200);
+              }
+
+              void setInterval(int v) {
+                  sp.edit().putInt("interval", v).apply();
+              }
+
+              int getHold() {
+                  return sp.getInt("hold", 40);
+              }
+
+              void setHold(int v) {
+                  sp.edit().putInt("hold", v).apply();
+              }
+
+              int getLoops() {
+                  return sp.getInt("loops", 0);
+              }
+
+              void setLoops(int v) {
+                  sp.edit().putInt("loops", v).apply();
+              }
+
+              boolean getVolKey() {
+                  return sp.getBoolean("volkey", false);
+              }
+
+              void setVolKey(boolean v) {
+                  sp.edit().putBoolean("volkey", v).apply();
+              }
+
+              /** Координаты кружков (левый верхний угол окна): x,y;x,y;... */
+              List<int[]> getPoints() {
+                  List<int[]> out = new ArrayList<>();
+                  String s = sp.getString("points", "");
+                  if (s.isEmpty()) {
+                      return out;
+                  }
+                  for (String part : s.split(";")) {
+                      String[] xy = part.split(",");
+                      if (xy.length != 2) {
+                          continue;
+                      }
+                      try {
+                          out.add(new int[]{Integer.parseInt(xy[0]), Integer.parseInt(xy[1])});
+                      } catch (NumberFormatException ignored) {
+                          // битая запись — пропускаем
+                      }
+                  }
+                  return out;
+              }
+
+              void setPoints(List<int[]> points) {
+                  StringBuilder sb = new StringBuilder();
+                  for (int[] p : points) {
+                      if (sb.length() > 0) {
+                          sb.append(';');
+                      }
+                      sb.append(p[0]).append(',').append(p[1]);
+                  }
+                  sp.edit().putString("points", sb.toString()).apply();
+              }
+          }
+          CLICKER_EOF
+          cat > app/src/main/java/com/example/clicker/PinActivity.java <<'CLICKER_EOF'
+          package com.example.clicker;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.res.ColorStateList;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.graphics.drawable.RippleDrawable;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.animation.CycleInterpolator;
+          import android.view.animation.TranslateAnimation;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          public class PinActivity extends Activity {
+
+              /** true после верного PIN. Сбрасывается, если процесс умер или вышло время. */
+              static boolean unlocked = false;
+              /** Когда приложение ушло в фон (0 = не уходило). */
+              static long leftAt = 0;
+
+              private static final int PIN_LENGTH = 4;
+
+              private final StringBuilder entered = new StringBuilder();
+              private TextView hint;
+              private TextView dots;
+              private Prefs prefs;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  prefs = new Prefs(this);
+                  getWindow().setStatusBarColor(0xFF0F1115);
+                  getWindow().setNavigationBarColor(0xFF0F1115);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setGravity(Gravity.CENTER);
+                  root.setBackgroundColor(0xFF0F1115);
+
+                  root.addView(label("Кликер", 32, Color.WHITE, true));
+                  hint = label("Введите PIN-код", 15, 0xFF8A93A6, false);
+                  root.addView(hint);
+                  dots = label("", 36, Color.WHITE, false);
+                  dots.setPadding(0, dp(18), 0, dp(18));
+                  root.addView(dots);
+
+                  String[][] rows = {
+                          {"1", "2", "3"},
+                          {"4", "5", "6"},
+                          {"7", "8", "9"},
+                          {"C", "0", "←"}
+                  };
+                  for (String[] row : rows) {
+                      LinearLayout r = new LinearLayout(this);
+                      r.setOrientation(LinearLayout.HORIZONTAL);
+                      r.setGravity(Gravity.CENTER);
+                      for (String k : row) {
+                          r.addView(key(k));
+                      }
+                      root.addView(r);
+                  }
+
+                  setContentView(root);
+                  refreshDots();
+              }
+
+              private void onKey(String k) {
+                  if (k.equals("C")) {
+                      entered.setLength(0);
+                  } else if (k.equals("←")) {
+                      if (entered.length() > 0) {
+                          entered.deleteCharAt(entered.length() - 1);
+                      }
+                  } else if (entered.length() < PIN_LENGTH) {
+                      entered.append(k);
+                  }
+                  hint.setText("Введите PIN-код");
+                  hint.setTextColor(0xFF8A93A6);
+                  refreshDots();
+                  if (entered.length() == PIN_LENGTH) {
+                      check();
+                  }
+              }
+
+              private void check() {
+                  if (entered.toString().equals(prefs.getPin())) {
+                      unlocked = true;
+                      leftAt = 0;
+                      startActivity(new Intent(this, MapperActivity.class));
+                      finish();
+                      return;
+                  }
+                  hint.setText("Неверный PIN");
+                  hint.setTextColor(0xFFFF5C5C);
+                  TranslateAnimation shake = new TranslateAnimation(0, dp(14), 0, 0);
+                  shake.setDuration(350);
+                  shake.setInterpolator(new CycleInterpolator(3));
+                  dots.startAnimation(shake);
+                  dots.postDelayed(() -> {
+                      entered.setLength(0);
+                      refreshDots();
+                  }, 350);
+              }
+
+              private void refreshDots() {
+                  StringBuilder sb = new StringBuilder();
+                  for (int i = 0; i < PIN_LENGTH; i++) {
+                      if (i > 0) {
+                          sb.append(" ");
+                      }
+                      sb.append(i < entered.length() ? "●" : "○");
+                  }
+                  dots.setText(sb.toString());
+              }
+
+              private TextView label(String text, int sp, int color, boolean bold) {
+                  TextView t = new TextView(this);
+                  t.setText(text);
+                  t.setTextSize(sp);
+                  t.setTextColor(color);
+                  t.setGravity(Gravity.CENTER);
+                  if (bold) {
+                      t.setTypeface(Typeface.DEFAULT_BOLD);
+                  }
+                  return t;
+              }
+
+              private TextView key(final String k) {
+                  TextView t = new TextView(this);
+                  t.setText(k);
+                  t.setTextColor(Color.WHITE);
+                  t.setTextSize(26);
+                  t.setGravity(Gravity.CENTER);
+
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setShape(GradientDrawable.OVAL);
+                  bg.setColor(0xFF1E222B);
+                  GradientDrawable mask = new GradientDrawable();
+                  mask.setShape(GradientDrawable.OVAL);
+                  mask.setColor(Color.WHITE);
+                  t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), bg, mask));
+
+                  t.setClickable(true);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(78), dp(78));
+                  lp.setMargins(dp(8), dp(8), dp(8), dp(8));
+                  t.setLayoutParams(lp);
+                  t.setOnClickListener(v -> onKey(k));
+                  return t;
+              }
+
+              private int dp(int v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+          }
+          CLICKER_EOF
+          cat > app/src/main/java/com/example/clicker/MapperActivity.java <<'CLICKER_EOF'
+          package com.example.clicker;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.ComponentName;
+          import android.content.Intent;
+          import android.content.res.ColorStateList;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.graphics.drawable.RippleDrawable;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.text.InputFilter;
+          import android.text.InputType;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.Switch;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.util.ArrayList;
+
+          public class MapperActivity extends Activity {
+
+              private static final long LOCK_AFTER_MS = 120000L;
+              private static final int BG = 0xFF0F1115;
+              private static final int CARD = 0xFF1A1D24;
+              private static final int MUTED = 0xFF8A93A6;
+              private static final int ACCENT = 0xFF4F8CFF;
+
+              private Prefs prefs;
+              private TextView status;
+              private EditText fInterval;
+              private EditText fHold;
+              private EditText fLoops;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  prefs = new Prefs(this);
+                  getWindow().setStatusBarColor(BG);
+                  getWindow().setNavigationBarColor(BG);
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setBackgroundColor(BG);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(dp(20), dp(28), dp(20), dp(28));
+                  scroll.addView(root);
+
+                  root.addView(text("Маппер", 30, Color.WHITE, true));
+                  root.addView(text("Точки на экране → автоматические нажатия", 14, MUTED, false));
+
+                  // --- служба ---
+                  LinearLayout c1 = card();
+                  status = text("", 17, Color.WHITE, true);
+                  c1.addView(status);
+                  c1.addView(text("Включите «Кликер» в Специальных возможностях. Если пункт серый (Android 13+): "
+                          + "Настройки → Приложения → Кликер → ⋮ → «Разрешить ограниченные настройки».",
+                          13, MUTED, false));
+                  c1.addView(button("Открыть настройки доступности", ACCENT,
+                          v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+                  root.addView(c1);
+
+                  // --- параметры ---
+                  LinearLayout c2 = card();
+                  c2.addView(text("Параметры", 17, Color.WHITE, true));
+                  fInterval = field(c2, "Интервал между нажатиями, мс", prefs.getInterval());
+                  fHold = field(c2, "Длительность нажатия, мс", prefs.getHold());
+                  fLoops = field(c2, "Сколько кругов (0 = бесконечно)", prefs.getLoops());
+                  Switch vol = new Switch(this);
+                  vol.setText("Старт/стоп кнопкой громкости ▲");
+                  vol.setTextColor(Color.WHITE);
+                  vol.setChecked(prefs.getVolKey());
+                  vol.setOnCheckedChangeListener((btn, on) -> prefs.setVolKey(on));
+                  c2.addView(vol);
+                  root.addView(c2);
+
+                  // --- панель ---
+                  LinearLayout c3 = card();
+                  c3.addView(text("Панель кликера", 17, Color.WHITE, true));
+                  c3.addView(button("Показать панель", 0xFF2ECC71, v -> showPanel()));
+                  c3.addView(button("Скрыть панель", 0xFF3A4150, v -> {
+                      ClickerService s = ClickerService.instance;
+                      if (s != null) {
+                          s.hidePanel();
+                      }
+                  }));
+                  c3.addView(button("Удалить все точки", 0xFFE67E22, v -> {
+                      prefs.setPoints(new ArrayList<int[]>());
+                      ClickerService s = ClickerService.instance;
+                      if (s != null) {
+                          s.clearMarkers();
+                      }
+                      toast("Точки удалены");
+                  }));
+                  c3.addView(button("Сменить PIN-код", 0xFF3A4150, v -> changePin()));
+                  root.addView(c3);
+
+                  // --- подсказка ---
+                  LinearLayout c4 = card();
+                  c4.addView(text("Как пользоваться", 17, Color.WHITE, true));
+                  c4.addView(text("1. Включите службу.\n"
+                          + "2. Нажмите «Показать панель».\n"
+                          + "3. «+» на панели добавляет кружок — перетащите его на нужное место "
+                          + "(значок ≡ двигает саму панель).\n"
+                          + "4. «▶» запускает нажатия по кружкам по порядку 1, 2, 3…; «■» останавливает, "
+                          + "«−» убирает последний кружок, «×» закрывает панель.", 14, MUTED, false));
+                  root.addView(c4);
+
+                  setContentView(scroll);
+              }
+
+              @Override
+              protected void onStart() {
+                  super.onStart();
+                  boolean expired = PinActivity.leftAt != 0
+                          && System.currentTimeMillis() - PinActivity.leftAt > LOCK_AFTER_MS;
+                  if (!PinActivity.unlocked || expired) {
+                      PinActivity.unlocked = false;
+                      startActivity(new Intent(this, PinActivity.class));
+                      finish();
+                      return;
+                  }
+                  PinActivity.leftAt = 0;
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  updateStatus();
+              }
+
+              @Override
+              protected void onStop() {
+                  super.onStop();
+                  saveSettings();
+                  if (PinActivity.unlocked) {
+                      PinActivity.leftAt = System.currentTimeMillis();
+                  }
+              }
+
+              // ---------- действия ----------
+
+              private void showPanel() {
+                  ClickerService s = ClickerService.instance;
+                  if (s == null) {
+                      toast("Сначала включите службу в настройках доступности");
+                      return;
+                  }
+                  saveSettings();
+                  s.showPanel();
+                  moveTaskToBack(true);
+              }
+
+              private void changePin() {
+                  final EditText e = new EditText(this);
+                  e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+                  e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4)});
+                  e.setHint("4 цифры");
+                  new AlertDialog.Builder(this)
+                          .setTitle("Новый PIN-код")
+                          .setView(e)
+                          .setPositiveButton("Сохранить", (d, w) -> {
+                              String p = e.getText().toString();
+                              if (p.length() == 4) {
+                                  prefs.setPin(p);
+                                  toast("PIN изменён");
+                              } else {
+                                  toast("Нужно ровно 4 цифры");
+                              }
+                          })
+                          .setNegativeButton("Отмена", null)
+                          .show();
+              }
+
+              private void updateStatus() {
+                  boolean on = serviceEnabled();
+                  status.setText(on ? "● Служба включена" : "● Служба выключена");
+                  status.setTextColor(on ? 0xFF2ECC71 : 0xFFFF5C5C);
+              }
+
+              private boolean serviceEnabled() {
+                  if (ClickerService.instance != null) {
+                      return true;
+                  }
+                  String enabled = Settings.Secure.getString(getContentResolver(),
+                          Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                  if (enabled == null) {
+                      return false;
+                  }
+                  ComponentName me = new ComponentName(this, ClickerService.class);
+                  return enabled.contains(me.flattenToString()) || enabled.contains(me.flattenToShortString());
+              }
+
+              private void saveSettings() {
+                  prefs.setInterval(num(fInterval, 200, 20));
+                  prefs.setHold(num(fHold, 40, 1));
+                  prefs.setLoops(num(fLoops, 0, 0));
+              }
+
+              private int num(EditText e, int def, int min) {
+                  try {
+                      int v = Integer.parseInt(e.getText().toString().trim());
+                      return Math.max(min, v);
+                  } catch (NumberFormatException ex) {
+                      return def;
+                  }
+              }
+
+              // ---------- построение интерфейса ----------
+
+              private TextView text(String s, int sp, int color, boolean bold) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(sp);
+                  t.setTextColor(color);
+                  t.setPadding(0, dp(4), 0, dp(4));
+                  if (bold) {
+                      t.setTypeface(Typeface.DEFAULT_BOLD);
+                  }
+                  return t;
+              }
+
+              private LinearLayout card() {
+                  LinearLayout c = new LinearLayout(this);
+                  c.setOrientation(LinearLayout.VERTICAL);
+                  c.setPadding(dp(16), dp(16), dp(16), dp(16));
+                  c.setBackground(round(CARD, 16));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp.topMargin = dp(14);
+                  c.setLayoutParams(lp);
+                  return c;
+              }
+
+              private TextView button(String label, int color, View.OnClickListener l) {
+                  TextView t = new TextView(this);
+                  t.setText(label);
+                  t.setTextColor(Color.WHITE);
+                  t.setTextSize(15);
+                  t.setTypeface(Typeface.DEFAULT_BOLD);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(dp(12), dp(14), dp(12), dp(14));
+                  t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF),
+                          round(color, 12), round(Color.WHITE, 12)));
+                  t.setClickable(true);
+                  t.setOnClickListener(l);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp.topMargin = dp(10);
+                  t.setLayoutParams(lp);
+                  return t;
+              }
+
+              private EditText field(LinearLayout parent, String label, int value) {
+                  parent.addView(text(label, 13, MUTED, false));
+                  EditText e = new EditText(this);
+                  e.setInputType(InputType.TYPE_CLASS_NUMBER);
+                  e.setText(String.valueOf(value));
+                  e.setTextColor(Color.WHITE);
+                  e.setTextSize(17);
+                  e.setSingleLine(true);
+                  e.setPadding(dp(12), dp(10), dp(12), dp(10));
+                  e.setBackground(round(0xFF262B36, 10));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp.topMargin = dp(4);
+                  lp.bottomMargin = dp(10);
+                  e.setLayoutParams(lp);
+                  parent.addView(e);
+                  return e;
+              }
+
+              private GradientDrawable round(int color, int radiusDp) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color);
+                  g.setCornerRadius(dp(radiusDp));
+                  return g;
+              }
+
+              private void toast(String s) {
+                  Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+              }
+
+              private int dp(int v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+          }
+          CLICKER_EOF
+          cat > app/src/main/java/com/example/clicker/ClickerService.java <<'CLICKER_EOF'
+          package com.example.clicker;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.accessibilityservice.GestureDescription;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.graphics.Path;
+          import android.graphics.PixelFormat;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.util.DisplayMetrics;
+          import android.view.Gravity;
+          import android.view.KeyEvent;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.view.accessibility.AccessibilityEvent;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class ClickerService extends AccessibilityService {
+
+              static ClickerService instance;
+
+              private static final class Marker {
+                  final TextView view;
+                  final WindowManager.LayoutParams lp;
+
+                  Marker(TextView view, WindowManager.LayoutParams lp) {
+                      this.view = view;
+                      this.lp = lp;
+                  }
+              }
+
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private final List<Marker> markers = new ArrayList<>();
+              private WindowManager wm;
+              private Prefs prefs;
+
+              private LinearLayout panel;
+              private WindowManager.LayoutParams panelLp;
+              private TextView playBtn;
+
+              private boolean running;
+              private int index;
+              private int cycles;
+
+              // ---------- жизненный цикл службы ----------
+
+              @Override
+              protected void onServiceConnected() {
+                  super.onServiceConnected();
+                  instance = this;
+                  prefs = new Prefs(this);
+                  wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+              }
+
+              @Override
+              public void onAccessibilityEvent(AccessibilityEvent event) {
+                  // события не нужны — служба только выполняет жесты
+              }
+
+              @Override
+              public void onInterrupt() {
+              }
+
+              @Override
+              public boolean onUnbind(Intent intent) {
+                  hidePanel();
+                  instance = null;
+                  return super.onUnbind(intent);
+              }
+
+              @Override
+              public void onDestroy() {
+                  hidePanel();
+                  instance = null;
+                  super.onDestroy();
+              }
+
+              @Override
+              protected boolean onKeyEvent(KeyEvent event) {
+                  if (panel != null && prefs != null && prefs.getVolKey()
+                          && event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP) {
+                      if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                          toggle();
+                      }
+                      return true;
+                  }
+                  return super.onKeyEvent(event);
+              }
+
+              // ---------- панель и кружки ----------
+
+              void showPanel() {
+                  if (panel != null || wm == null) {
+                      return;
+                  }
+
+                  panel = new LinearLayout(this);
+                  panel.setOrientation(LinearLayout.HORIZONTAL);
+                  panel.setGravity(Gravity.CENTER_VERTICAL);
+                  panel.setPadding(dp(6), dp(6), dp(6), dp(6));
+                  panel.setBackground(rect(0xE61A1D24, 30));
+
+                  panelLp = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT,
+                          WindowManager.LayoutParams.WRAP_CONTENT);
+                  panelLp.x = dp(12);
+                  panelLp.y = dp(140);
+
+                  TextView handle = panelButton("≡", 0xFF3A4150);
+                  handle.setOnTouchListener(new Dragger(panel, panelLp, null));
+
+                  playBtn = panelButton("▶", 0xFF2ECC71);
+                  playBtn.setOnClickListener(v -> toggle());
+
+                  TextView add = panelButton("+", 0xFF4F8CFF);
+                  add.setOnClickListener(v -> addAtCenter());
+
+                  TextView del = panelButton("−", 0xFFE67E22);
+                  del.setOnClickListener(v -> removeLast());
+
+                  TextView close = panelButton("×", 0xFFE74C3C);
+                  close.setOnClickListener(v -> hidePanel());
+
+                  panel.addView(handle);
+                  panel.addView(playBtn);
+                  panel.addView(add);
+                  panel.addView(del);
+                  panel.addView(close);
+                  wm.addView(panel, panelLp);
+
+                  for (int[] p : prefs.getPoints()) {
+                      addMarkerAt(p[0], p[1]);
+                  }
+              }
+
+              void hidePanel() {
+                  stopRun();
+                  for (Marker m : markers) {
+                      removeView(m.view);
+                  }
+                  markers.clear();
+                  if (panel != null) {
+                      removeView(panel);
+                      panel = null;
+                      playBtn = null;
+                  }
+              }
+
+              void clearMarkers() {
+                  stopRun();
+                  for (Marker m : markers) {
+                      removeView(m.view);
+                  }
+                  markers.clear();
+              }
+
+              private void addAtCenter() {
+                  if (wm == null) {
+                      return;
+                  }
+                  stopRun();
+                  DisplayMetrics dm = getResources().getDisplayMetrics();
+                  int size = dp(52);
+                  int shift = (markers.size() % 8) * dp(18);
+                  addMarkerAt(dm.widthPixels / 2 - size / 2 + shift, dm.heightPixels / 2 - size / 2 + shift);
+                  savePoints();
+              }
+
+              private void addMarkerAt(int x, int y) {
+                  int size = dp(52);
+                  TextView tv = new TextView(this);
+                  tv.setGravity(Gravity.CENTER);
+                  tv.setTextColor(Color.WHITE);
+                  tv.setTextSize(18);
+                  tv.setTypeface(Typeface.DEFAULT_BOLD);
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setShape(GradientDrawable.OVAL);
+                  bg.setColor(0xCC4F8CFF);
+                  bg.setStroke(dp(2), Color.WHITE);
+                  tv.setBackground(bg);
+
+                  WindowManager.LayoutParams lp = overlayParams(size, size);
+                  lp.x = x;
+                  lp.y = y;
+                  tv.setOnTouchListener(new Dragger(tv, lp, this::savePoints));
+                  wm.addView(tv, lp);
+                  markers.add(new Marker(tv, lp));
+                  renumber();
+              }
+
+              private void removeLast() {
+                  stopRun();
+                  if (markers.isEmpty()) {
+                      return;
+                  }
+                  Marker m = markers.remove(markers.size() - 1);
+                  removeView(m.view);
+                  savePoints();
+              }
+
+              private void renumber() {
+                  for (int i = 0; i < markers.size(); i++) {
+                      markers.get(i).view.setText(String.valueOf(i + 1));
+                  }
+              }
+
+              private void savePoints() {
+                  List<int[]> pts = new ArrayList<>();
+                  for (Marker m : markers) {
+                      pts.add(new int[]{m.lp.x, m.lp.y});
+                  }
+                  prefs.setPoints(pts);
+              }
+
+              private void removeView(View v) {
+                  try {
+                      wm.removeView(v);
+                  } catch (RuntimeException ignored) {
+                      // окно уже удалено
+                  }
+              }
+
+              // ---------- запуск / остановка ----------
+
+              private void toggle() {
+                  if (running) {
+                      stopRun();
+                  } else {
+                      startRun();
+                  }
+              }
+
+              private void startRun() {
+                  if (running) {
+                      return;
+                  }
+                  if (markers.isEmpty()) {
+                      toast("Сначала добавьте точку кнопкой +");
+                      return;
+                  }
+                  running = true;
+                  index = 0;
+                  cycles = 0;
+                  setMarkersTouchable(false);
+                  updatePlayButton();
+                  handler.postDelayed(tick, 300);
+              }
+
+              private void stopRun() {
+                  if (!running) {
+                      return;
+                  }
+                  running = false;
+                  handler.removeCallbacks(tick);
+                  setMarkersTouchable(true);
+                  updatePlayButton();
+              }
+
+              private final Runnable tick = new Runnable() {
+                  @Override
+                  public void run() {
+                      if (!running) {
+                          return;
+                      }
+                      if (markers.isEmpty()) {
+                          stopRun();
+                          return;
+                      }
+                      if (index >= markers.size()) {
+                          index = 0;
+                      }
+                      Marker m = markers.get(index);
+                      int[] loc = new int[2];
+                      m.view.getLocationOnScreen(loc);
+                      int w = m.view.getWidth() > 0 ? m.view.getWidth() : m.lp.width;
+                      int h = m.view.getHeight() > 0 ? m.view.getHeight() : m.lp.height;
+                      tap(loc[0] + w / 2f, loc[1] + h / 2f, prefs.getHold());
+
+                      index++;
+                      if (index >= markers.size()) {
+                          index = 0;
+                          cycles++;
+                          int loops = prefs.getLoops();
+                          if (loops > 0 && cycles >= loops) {
+                              stopRun();
+                              return;
+                          }
+                      }
+                      handler.postDelayed(this, Math.max(20, prefs.getInterval()));
+                  }
+              };
+
+              private void tap(float x, float y, int holdMs) {
+                  DisplayMetrics dm = getResources().getDisplayMetrics();
+                  float cx = Math.max(0f, Math.min(x, dm.widthPixels - 1f));
+                  float cy = Math.max(0f, Math.min(y, dm.heightPixels - 1f));
+                  Path path = new Path();
+                  path.moveTo(cx, cy);
+                  try {
+                      GestureDescription.StrokeDescription stroke =
+                              new GestureDescription.StrokeDescription(path, 0, Math.max(1, holdMs));
+                      GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
+                      dispatchGesture(gesture, null, null);
+                  } catch (RuntimeException ignored) {
+                      // не удалось отправить жест — пропускаем этот тап
+                  }
+              }
+
+              private void setMarkersTouchable(boolean touchable) {
+                  for (Marker m : markers) {
+                      if (touchable) {
+                          m.lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                      } else {
+                          m.lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                      }
+                      m.view.setAlpha(touchable ? 1f : 0.35f);
+                      try {
+                          wm.updateViewLayout(m.view, m.lp);
+                      } catch (RuntimeException ignored) {
+                          // окно уже удалено
+                      }
+                  }
+              }
+
+              private void updatePlayButton() {
+                  if (playBtn == null) {
+                      return;
+                  }
+                  playBtn.setText(running ? "■" : "▶");
+                  playBtn.setBackground(circle(running ? 0xFFE74C3C : 0xFF2ECC71));
+              }
+
+              // ---------- вспомогательное ----------
+
+              private WindowManager.LayoutParams overlayParams(int w, int h) {
+                  WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                          w, h,
+                          WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                  | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                                  | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                                  | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                          PixelFormat.TRANSLUCENT);
+                  lp.gravity = Gravity.TOP | Gravity.START;
+                  return lp;
+              }
+
+              private TextView panelButton(String label, int color) {
+                  TextView b = new TextView(this);
+                  b.setText(label);
+                  b.setTextColor(Color.WHITE);
+                  b.setTextSize(20);
+                  b.setTypeface(Typeface.DEFAULT_BOLD);
+                  b.setGravity(Gravity.CENTER);
+                  b.setBackground(circle(color));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(44));
+                  lp.setMargins(dp(3), 0, dp(3), 0);
+                  b.setLayoutParams(lp);
+                  return b;
+              }
+
+              private GradientDrawable circle(int color) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setColor(color);
+                  return g;
+              }
+
+              private GradientDrawable rect(int color, int radiusDp) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.RECTANGLE);
+                  g.setCornerRadius(dp(radiusDp));
+                  g.setColor(color);
+                  return g;
+              }
+
+              private void toast(String s) {
+                  Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+              }
+
+              private int dp(int v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+
+              /** Перетаскивание окна-оверлея за указатель. */
+              private class Dragger implements View.OnTouchListener {
+                  private final View target;
+                  private final WindowManager.LayoutParams lp;
+                  private final Runnable onDrop;
+                  private int startX;
+                  private int startY;
+                  private float touchX;
+                  private float touchY;
+
+                  Dragger(View target, WindowManager.LayoutParams lp, Runnable onDrop) {
+                      this.target = target;
+                      this.lp = lp;
+                      this.onDrop = onDrop;
+                  }
+
+                  @Override
+                  public boolean onTouch(View v, MotionEvent e) {
+                      switch (e.getActionMasked()) {
+                          case MotionEvent.ACTION_DOWN:
+                              startX = lp.x;
+                              startY = lp.y;
+                              touchX = e.getRawX();
+                              touchY = e.getRawY();
+                              return true;
+                          case MotionEvent.ACTION_MOVE:
+                              lp.x = startX + Math.round(e.getRawX() - touchX);
+                              lp.y = startY + Math.round(e.getRawY() - touchY);
+                              try {
+                                  wm.updateViewLayout(target, lp);
+                              } catch (RuntimeException ignored) {
+                                  // окно уже удалено
+                              }
+                              return true;
+                          case MotionEvent.ACTION_UP:
+                          case MotionEvent.ACTION_CANCEL:
+                              if (onDrop != null) {
+                                  onDrop.run();
+                              }
+                              return true;
+                          default:
+                              return true;
+                      }
+                  }
+              }
+          }
+          CLICKER_EOF
+          find app -type f | sort
+
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
 
-      - name: Set up Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Install Android SDK platform
+        continue-on-error: true
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Build Debug APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug --stacktrace
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+      - name: Prepare APK
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Clicker.apk
+          ls -la Clicker.apk
+
+      - name: Publish APK to Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: nimbus-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-
+          tag_name: build-${{ github.run_number }}
+          name: Кликер (сборка ${{ github.run_number }})
+          files: Clicker.apk
